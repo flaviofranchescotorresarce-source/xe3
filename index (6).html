@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>RRHH · Sistema Disciplinario SODEXO</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://unpkg.com/xlsx-populate/browser/xlsx-populate.min.js"></script>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@300;400;500;600;700&display=swap');
 :root{--bg:#f3f2ee;--sur:#fff;--s2:#eceae2;--br:#d2cec2;--ink:#1b1916;--k2:#6e6c65;--red:#b32920;--ora:#c56810;--grn:#255c3e;--yel:#f0cc3a;--ylbg:#fffbe6}
@@ -514,15 +515,21 @@ function renderResult(){
 // ══════════════════════════════════════════════════════════════
 function getF(id,fb=''){const el=document.getElementById(id);return el?el.value.trim():fb;}
 
-function generarExcel(){
+async function generarExcel(){
   const tplInfo=TPL_MAP[selKey]||{var:'std',tipo:'amon'};
   const isAmon=tplInfo.tipo==='amon';
 
-  // Obtener bytes base64 del template
-  let b64=null;
-  if(BUILT_IN[selKey])b64=BUILT_IN[selKey];
-  else if(suspTpls[selKey])b64=null; // se usará ArrayBuffer
-  if(!b64&&!suspTpls[selKey]){alert('Plantilla no encontrada');return;}
+  let tplBuffer=null;
+  if(BUILT_IN[selKey]){
+    const b64=BUILT_IN[selKey];
+    const bin=atob(b64);
+    const arr=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
+    tplBuffer=arr.buffer;
+  }else if(suspTpls[selKey]){
+    tplBuffer=suspTpls[selKey].buf;
+  }
+  if(!tplBuffer){alert('Plantilla no encontrada');return;}
 
   const today=new Date();
   const yr=String(today.getFullYear()).slice(-2);
@@ -532,7 +539,6 @@ function generarExcel(){
   const nroConsec=String(Math.floor(Math.random()*899)+100).padStart(3,'0');
   const docNum=`${isAmon?'AM':'SUP'}-${nroConsec}-${yr}`;
 
-  // Valores a insertar
   const nombre=getF('f_nombre');
   const cargo=getF('f_cargo');
   const jefe=getF('f_jefe');
@@ -545,135 +551,141 @@ function generarExcel(){
   const epp=document.getElementById('f_epp')?getF('f_epp'):'';
   const temp=document.getElementById('f_temp')?getF('f_temp'):'';
   const tipoFalta=getF('f_falta');
-  
-  // Fecha de la falta desde exData
+
   const fi=exData.fecha||todayFmt;
   const diaF=exData.diaNum||dd;
   const mesF=exData.mesNom||(['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'][parseInt(mm)-1]);
-  const anoF=exData.annoNum||`20${yr}`;
+  const anoF=exData.annoNum||('20'+yr);
 
-  // Cargar workbook
-  let wb;
-  if(b64){
-    const bin=atob(b64);
-    const arr=new Uint8Array(bin.length);
-    for(let i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
-    wb=XLSX.read(arr,{type:'array'});
-  } else {
-    wb=XLSX.read(new Uint8Array(suspTpls[selKey].buf),{type:'array'});
-  }
-
-  const sname=wb.SheetNames[0];
-  const ws=wb.Sheets[sname];
   const var_=tplInfo.var||'std';
 
-  if(var_==='inj'){
-    // FALTAS INJUSTIFICADAS — estructura diferente (cols C/G, filas 9+)
-    sc(ws,'G2',docNum);
-    sc(ws,'D9',fechaMemo);
-    sc(ws,'D10',jefe);
-    sc(ws,'D11',cargoJefe);
-    sc(ws,'D13',nombre);
-    sc(ws,'D14',cargo);
-    sc(ws,'D16',cc);
-    sc(ws,'D17',cargoCC);
-    // Fecha(s) de la(s) falta(s): C22
-    const c22=ws['C22'];
-    if(c22){const o=String(c22.v||'');sc(ws,'C22',o.replace(/_{3,}[^d]*/,fi).replace(/_{3,}/,mesF+' de '+anoF));}
-    // C24: días de la falta
-    const c24=ws['C24'];
-    if(c24){const o=String(c24.v||'');sc(ws,'C24',o.replace(/_{3,}/,fi).replace(/_{3,}/,mesF));}
-    // Descripción en C26
-    if(!ws['C26']||!ws['C26'].v)sc(ws,'C26',desc);
-  }
-  else if(var_==='susp'){
-    // SUSPENSIÓN
-    sc(ws,'F2',docNum.replace('AM','SUP'));
-    sc(ws,'C10',fechaMemo);
-    sc(ws,'C11',jefe);
-    sc(ws,'C12',cargoJefe);
-    sc(ws,'C14',nombre);
-    sc(ws,'C15',cargo);
-    sc(ws,'C17',cc);
-    sc(ws,'C18',cargoCC);
-    fillFechFalta(ws,'B23',fi);
-    fillDesc(ws,'B32',desc,diaF,mesF,anoF,epp,nombre,tipoFalta);
-  }
-  else {
-    // STANDARD (todas las demás amonestaciones)
-    sc(ws,'F2',docNum);
-    sc(ws,'C10',fechaMemo);
-    sc(ws,'C11',jefe);
-    sc(ws,'C12',cargoJefe);
-    sc(ws,'C14',nombre);
-    sc(ws,'C15',cargo);
-    sc(ws,'C17',cc);
-    sc(ws,'C18',cargoCC);
-    // B23: fecha de la falta
-    fillFechFalta(ws,'B23',fi);
-    // B32/B33: descripción específica según variante
-    if(var_==='std_c'){
-      fillDesc(ws,'B33',desc,diaF,mesF,anoF,epp,nombre,tipoFalta);
-    } else if(var_==='std_op'){
-      fillDesc(ws,'B31',desc,diaF,mesF,anoF,epp,nombre,tipoFalta);
-    } else if(var_==='std_t'){
-      fillDesc(ws,'B31',desc,diaF,mesF,anoF,epp,nombre,tipoFalta);
-    } else {
-      fillDesc(ws,'B32',desc,diaF,mesF,anoF,epp,nombre,tipoFalta);
-    }
-    // Para No_usar_Implementos: B33 tiene estructura especial "el día ___ del mes de ___"
-    if(selKey==='No_usar_Implementos'){
-      const b33=ws['B33'];
-      if(b33){
-        let v=String(b33.v||'');
-        v=v.replace(/el día\s*___[^d]*/i,`el día ${diaF} del mes de `);
-        v=v.replace(/del mes de\s*_+\s*de\s*202_/i,`del mes de ${mesF} de ${anoF},`);
-        v=v.replace(/_+\s*de\s*202_/i,`${mesF} de ${anoF},`);
-        // Agregar descripción de lo ocurrido
-        const descCorta=desc.length>150?desc.substring(0,150)+'...':desc;
-        // Rellenar el trailing blank
-        v=v.replace(/cuando se encontr\w*\s*$/i,`cuando se encontraba ${descCorta}`);
-        if(!v.includes(descCorta))v=v.trimEnd()+' '+descCorta;
-        sc(ws,'B33',v);
-      }
-      // B34-B36: detalles adicionales
-      if(epp){
-        const descEpp=`EPP no utilizado: ${epp}${temp?' · Temperatura registrada: '+temp:''}`;
-        sc(ws,'B34',descEpp);
-      }
-      if(exData.reincidente&&ev){
-        sc(ws,'B35',`REINCIDENCIA: ${ev.substring(0,200)}`);
-      }
-    }
-    // Agregar datos adicionales en filas vacías
-    if(selKey!=='No_usar_Implementos'){
-      if(temp&&!ws['B34']?.v)sc(ws,'B34',`Temperatura registrada: ${temp}`);
-      if(exData.reincidente&&ev&&!ws['B35']?.v)sc(ws,'B35',`Reincidencia: ${ev.substring(0,200)}`);
-    }
-  }
+  try{
+    const wb=await XlsxPopulate.fromDataAsync(tplBuffer);
+    const ws=wb.sheet(0);
 
-  // Descargar
-  const fname=`${isAmon?'Amonestacion':'Suspension'}_${(nombre||'colaborador').replace(/\s+/g,'_')}_${todayFmt.replace(/\//g,'')}.xlsx`;
-  XLSX.writeFile(wb,fname);
-  
-  // Mostrar confirmación
-  document.getElementById('dw').style.display='';
-  document.getElementById('da').innerHTML=`<div class="al ok" style="width:100%">✅ Excel generado: <strong>${fname}</strong> — Revisa las celdas amarillas en el archivo descargado.</div>`;
-  document.getElementById('prev').innerHTML=`
-    <table class="prev-table">
-      <tr><th colspan="2">Celdas llenadas en la plantilla</th></tr>
-      <tr class="yellow-row"><td>F2</td><td>Nro. Documento: <strong>${docNum}</strong></td></tr>
-      <tr class="yellow-row"><td>C10</td><td>Fecha: <strong>${fechaMemo}</strong></td></tr>
-      <tr class="yellow-row"><td>C11</td><td>De parte de: <strong>${jefe}</strong></td></tr>
-      <tr class="yellow-row"><td>C12</td><td>Cargo jefe: <strong>${cargoJefe}</strong></td></tr>
-      <tr class="yellow-row"><td>C14</td><td>Destinatario: <strong>${nombre}</strong></td></tr>
-      <tr class="yellow-row"><td>C15</td><td>Cargo: <strong>${cargo}</strong></td></tr>
-      <tr class="yellow-row"><td>C17</td><td>CC: <strong>${cc}</strong></td></tr>
-      <tr class="yellow-row"><td>C18</td><td>Cargo CC: <strong>${cargoCC}</strong></td></tr>
-      <tr class="yellow-row"><td>B23</td><td>Fecha de la falta: <strong>${fi}</strong></td></tr>
-      <tr class="yellow-row"><td>B32-B35</td><td>Descripción del incidente (llenada)</td></tr>
-    </table>`;
-  setStep(3);
+    const gc=addr=>String(ws.cell(addr).value()??'');
+    const sc=(addr,val)=>ws.cell(addr).value(val||'');
+
+    const fillFechFalta=(addr,fiVal)=>{
+      let v=gc(addr);
+      if(!v)return;
+      v=v.replace(/(\d*_+\/?){2,}\d{2,4}(_?)\s*$/,fiVal);
+      v=v.replace(/(___[\/\-_]*)+20\d{2}(_?)/,fiVal);
+      v=v.replace(/_{3,}/,fiVal);
+      sc(addr,v);
+    };
+
+    const fillDesc=(addr,descVal,dia,mes,ano)=>{
+      let v=gc(addr);
+      if(!v)return;
+      v=v.replace(/_{3,}/,dia+' del mes de '+mes+' de '+ano);
+      v=v.replace(/_{3,}/,descVal.length>100?descVal.substring(0,100):descVal);
+      sc(addr,v);
+    };
+
+    if(var_==='inj'){
+      sc('G2',docNum);
+      sc('D9',fechaMemo);
+      sc('D10',jefe);
+      sc('D11',cargoJefe);
+      sc('D13',nombre);
+      sc('D14',cargo);
+      sc('D16',cc);
+      sc('D17',cargoCC);
+      let c22=gc('C22');
+      if(c22)sc('C22',c22.replace(/_{3,}[^d]*/,fi).replace(/_{3,}/,mesF+' de '+anoF));
+      let c24=gc('C24');
+      if(c24)sc('C24',c24.replace(/_{3,}/,fi).replace(/_{3,}/,mesF));
+      if(!gc('C26'))sc('C26',desc);
+    }else if(var_==='susp'){
+      sc('F2',docNum.replace('AM','SUP'));
+      sc('C10',fechaMemo);
+      sc('C11',jefe);
+      sc('C12',cargoJefe);
+      sc('C14',nombre);
+      sc('C15',cargo);
+      sc('C17',cc);
+      sc('C18',cargoCC);
+      fillFechFalta('B23',fi);
+      fillDesc('B32',desc,diaF,mesF,anoF);
+    }else{
+      sc('F2',docNum);
+      sc('C10',fechaMemo);
+      sc('C11',jefe);
+      sc('C12',cargoJefe);
+      sc('C14',nombre);
+      sc('C15',cargo);
+      sc('C17',cc);
+      sc('C18',cargoCC);
+
+      fillFechFalta('B23',fi);
+      if(var_==='std_c'){
+        fillDesc('B33',desc,diaF,mesF,anoF);
+      }else if(var_==='std_op' || var_==='std_t'){
+        fillDesc('B31',desc,diaF,mesF,anoF);
+      }else{
+        fillDesc('B32',desc,diaF,mesF,anoF);
+      }
+
+      if(selKey==='No_usar_Implementos'){
+        let v=gc('B33');
+        if(v){
+          v=v.replace(/el día\s*___[^d]*/i,`el día ${diaF} del mes de `);
+          v=v.replace(/del mes de\s*_+\s*de\s*202_/i,`del mes de ${mesF} de ${anoF},`);
+          v=v.replace(/_+\s*de\s*202_/i,`${mesF} de ${anoF},`);
+          const descCorta=desc.length>150?desc.substring(0,150)+'...':desc;
+          v=v.replace(/cuando se encontr\w*\s*$/i,`cuando se encontraba ${descCorta}`);
+          if(!v.includes(descCorta))v=v.trimEnd()+' '+descCorta;
+          sc('B33',v);
+        }
+        if(epp){
+          const descEpp=`EPP no utilizado: ${epp}${temp?' · Temperatura registrada: '+temp:''}`;
+          sc('B34',descEpp);
+        }
+        if(exData.reincidente&&ev){
+          sc('B35',`REINCIDENCIA: ${ev.substring(0,200)}`);
+        }
+      }
+
+      if(selKey!=='No_usar_Implementos'){
+        if(temp&&!gc('B34'))sc('B34',`Temperatura registrada: ${temp}`);
+        if(exData.reincidente&&ev&&!gc('B35'))sc('B35',`Reincidencia: ${ev.substring(0,200)}`);
+      }
+    }
+
+    const fname=`${isAmon?'Amonestacion':'Suspension'}_${(nombre||'colaborador').replace(/\s+/g,'_')}_${todayFmt.replace(/\//g,'')}.xlsx`;
+    const out=await wb.outputAsync();
+    const blob=new Blob([out],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url;
+    a.download=fname;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+
+    document.getElementById('dw').style.display='';
+    document.getElementById('da').innerHTML=`<div class="al ok" style="width:100%">✅ Excel generado: <strong>${fname}</strong> — Se conservó el formato original de la plantilla y solo se reemplazaron datos.</div>`;
+    document.getElementById('prev').innerHTML=`
+      <table class="prev-table">
+        <tr><th colspan="2">Celdas llenadas en la plantilla</th></tr>
+        <tr class="yellow-row"><td>F2</td><td>Nro. Documento: <strong>${docNum}</strong></td></tr>
+        <tr class="yellow-row"><td>C10</td><td>Fecha: <strong>${fechaMemo}</strong></td></tr>
+        <tr class="yellow-row"><td>C11</td><td>De parte de: <strong>${jefe}</strong></td></tr>
+        <tr class="yellow-row"><td>C12</td><td>Cargo jefe: <strong>${cargoJefe}</strong></td></tr>
+        <tr class="yellow-row"><td>C14</td><td>Destinatario: <strong>${nombre}</strong></td></tr>
+        <tr class="yellow-row"><td>C15</td><td>Cargo: <strong>${cargo}</strong></td></tr>
+        <tr class="yellow-row"><td>C17</td><td>CC: <strong>${cc}</strong></td></tr>
+        <tr class="yellow-row"><td>C18</td><td>Cargo CC: <strong>${cargoCC}</strong></td></tr>
+        <tr class="yellow-row"><td>B23</td><td>Fecha de la falta: <strong>${fi}</strong></td></tr>
+        <tr class="yellow-row"><td>B32-B35</td><td>Descripción del incidente (llenada)</td></tr>
+      </table>`;
+    setStep(3);
+  }catch(err){
+    console.error(err);
+    alert('No se pudo generar el Excel conservando formato. Verifica la plantilla e inténtalo de nuevo.');
+  }
 }
 
 // HELPERS DE LLENADO
